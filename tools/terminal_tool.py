@@ -1773,6 +1773,19 @@ TERMINAL_SCHEMA = {
 }
 
 
+_NOTIFY_SHAPE_ERROR = (
+    "notify must be true (one notice when the process exits) or a list of "
+    "non-empty strings (notify when a line matches). "
+    "Example: terminal(command=..., background=true, notify=true)."
+)
+
+
+def _string_patterns(patterns) -> bool:
+    """True when *patterns* is a list of non-empty strings (watch patterns)."""
+    return isinstance(patterns, list) and bool(patterns) and all(
+        isinstance(p, str) and p.strip() for p in patterns)
+
+
 def _handle_terminal(args, **kw):
     from agent.terminal_approval_batch import validate_prepared_terminal
     validate_prepared_terminal(args)
@@ -1825,14 +1838,20 @@ def _handle_terminal(args, **kw):
         if isinstance(notify, bool):
             notify_on_complete = notify
             watch_patterns = None
-        elif isinstance(notify, list):
+        elif isinstance(notify, list) and len(notify) == 1 and isinstance(notify[0], bool):
+            # The schema is true | [string, ...]. Models wrap the boolean arm as
+            # a one-element list (`notify: [true]`). That is an exit notice, not
+            # a pattern: treating it as watch_patterns disables notify_on_complete
+            # and the process finishes in silence.
+            notify_on_complete = notify[0]
+            watch_patterns = None
+        elif isinstance(notify, list) and _string_patterns(notify):
             watch_patterns = notify
             notify_on_complete = False
         else:
-            return tool_error(
-                "notify must be true/false (notify on exit) or a list of "
-                "strings (notify on output pattern match)."
-            )
+            return tool_error(_NOTIFY_SHAPE_ERROR)
+    if watch_patterns is not None and not _string_patterns(watch_patterns):
+        return tool_error(_NOTIFY_SHAPE_ERROR)
     if heartbeat:
         notify_on_complete = True  # the heartbeat rides the completion delivery path
     return terminal_tool(

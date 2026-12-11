@@ -393,15 +393,18 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         window, a match inside the window is one strike, WATCH_STRIKE_LIMIT consecutive
         strikes or WATCH_LIFETIME_MAX_HITS total deliveries disable watching and
         promote the session to notify_on_complete."""
-        if not session.watch_patterns or session._watch_disabled:
+        # Non-strings are not patterns (`true in line` raises TypeError and kills the
+        # reader). Drop them here so a bad list cannot swallow the rest of the output.
+        patterns = [p for p in (session.watch_patterns or []) if isinstance(p, str) and p]
+        if not patterns or session._watch_disabled:
             return
         # Late chunks after the reader declared exit are post-exit noise; dropping them
         # avoids stale notifications minutes after the process ended.
         if session.exited:
             return
         hits = [  # (first matching pattern, line) — one match per line
-            (next(p for p in session.watch_patterns if p in line), line.rstrip())
-            for line in new_text.splitlines() if any(p in line for p in session.watch_patterns)]
+            (next(p for p in patterns if p in line), line.rstrip())
+            for line in new_text.splitlines() if any(p in line for p in patterns)]
         if not hits:
             return
         matched_pattern = hits[0][0]

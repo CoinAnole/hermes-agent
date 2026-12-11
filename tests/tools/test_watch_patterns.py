@@ -271,6 +271,55 @@ class TestTerminalToolSchema:
         assert array_alts and array_alts[0]["items"] == {"type": "string"}
 
 
+    def test_boolean_list_is_exit_notification(self, monkeypatch):
+        """``notify: [true]`` is the boolean arm wrapped as a list, not a pattern.
+
+        Treating it as watch_patterns set notify_on_complete false, so a
+        ``sleep 30`` probe exited with no completion notice.
+        """
+        from tools import terminal_tool as tt
+
+        captured = {}
+
+        def fake_terminal_tool(**kwargs):
+            captured.update(kwargs)
+            return json.dumps({"output": "Background process started", "session_id": "proc_x", "exit_code": 0})
+
+        monkeypatch.setattr(tt, "terminal_tool", fake_terminal_tool)
+        result = json.loads(tt._handle_terminal(
+            {"command": "sleep 30; echo PROBE_DONE", "background": True, "notify": [True]},
+        ))
+        assert not result.get("error")
+        assert captured["notify_on_complete"] is True
+        assert captured["watch_patterns"] is None
+
+        captured.clear()
+        result = json.loads(tt._handle_terminal(
+            {"command": "sleep 30", "background": True, "notify": ["PROBE_DONE"]},
+        ))
+        assert not result.get("error")
+        assert captured["notify_on_complete"] is False
+        assert captured["watch_patterns"] == ["PROBE_DONE"]
+
+        captured.clear()
+        result = json.loads(tt._handle_terminal(
+            {"command": "sleep 30", "background": True, "notify": [True, "PROBE_DONE"]},
+        ))
+        assert result.get("error")
+        assert not captured
+
+
+    def test_non_string_pattern_does_not_raise(self, registry):
+        """A boolean pattern must not TypeError out of the reader thread."""
+        session = _make_session(watch_patterns=[True])
+        registry._check_watch_patterns(session, "PROBE_DONE\n")
+        assert registry.completion_queue.empty()
+        session.watch_patterns = ["PROBE_DONE", True]
+        registry._check_watch_patterns(session, "PROBE_DONE\n")
+        evt = registry.completion_queue.get_nowait()
+        assert evt["pattern"] == "PROBE_DONE"
+
+
     def test_foreground_watch_patterns_rejected_with_teaching_error(self):
         """Background-only modifiers on a foreground call fail loud with the
         corrected call shape instead of being silently ignored."""
